@@ -10,80 +10,27 @@ const { otherDB, invtDB } = require("../../../config/db/connection");
 const { htmlTemplate } = require("../../backendProcess/EmailTemplate/fileDownload");
 const { verifyToken, error_log, emit_notifications, emit_error_msg } = require("../../../helper/utils");
 
-// Optimized batch weighted purchase rate calculation
+// Batch weighted purchase rate — backend (C25) jaisa running WAR (utils/newAvgRate).
+// Purana logic (2025-04-01 se sirf INWARD average + tbl_average_rate opening) hata diya.
 const getBatchWeightedPurchaseRates = async function (componentKeys, date) {
-  try {
-    const startDate = '2025-04-01 00:00:00';
-    
-    // Get all purchase data in single query
-    const purchaseQuery = `
-      SELECT 
-        components_id,
-        COALESCE(SUM((in_po_rate * exchange_rate * qty) + custom_duty + freight_charge), 0) AS sum_amount,
-        COALESCE(SUM(qty), 0) AS sum_qty 
-      FROM rm_location 
-      WHERE components_id IN (:componentKeys)
-        AND DATE_FORMAT(insert_date, '%Y-%m-%d %H:%i:%s') BETWEEN :startDate AND :date 
-        AND trans_type IN('INWARD') 
-        AND (in_module != 'IN-FGRETURN')
-      GROUP BY components_id
-    `;
-
-    // Get all average rates in single query
-    const averageRateQuery = `
-      SELECT component_key, average_rate, closing_qty 
-      FROM tbl_average_rate 
-      WHERE component_key IN (:componentKeys)
-    `;
-
-    // Execute both queries in parallel
-    const [purchaseResults, averageRateResults] = await Promise.all([
-      invtDB.query(purchaseQuery, {
-        replacements: { componentKeys, date, startDate },
-        type: invtDB.QueryTypes.SELECT,
+  const { newWeightedAverageRate } = require("../../../utils/newAvgRate");
+  const weightedRates = new Map();
+  const keys = [...new Set(componentKeys)];
+  const CHUNK = 10; // DB pe ek saath zyada load na pade
+  for (let i = 0; i < keys.length; i += CHUNK) {
+    await Promise.all(
+      keys.slice(i, i + CHUNK).map(async (componentKey) => {
+        try {
+          const rate = await newWeightedAverageRate(componentKey, date || null);
+          weightedRates.set(componentKey, Number.isFinite(rate) ? Number(rate.toFixed(2)) : 0);
+        } catch (error) {
+          error_log({ stack: error.stack });
+          weightedRates.set(componentKey, 0);
+        }
       }),
-      invtDB.query(averageRateQuery, {
-        replacements: { componentKeys },
-        type: invtDB.QueryTypes.SELECT,
-      })
-    ]);
-
-    // Create lookup maps for fast access
-    const purchaseMap = new Map();
-    purchaseResults.forEach(result => {
-      purchaseMap.set(result.components_id, {
-        sum_amount: result.sum_amount,
-        sum_qty: result.sum_qty
-      });
-    });
-
-    const averageRateMap = new Map();
-    averageRateResults.forEach(result => {
-      averageRateMap.set(result.component_key, {
-        average_rate: result.average_rate,
-        closing_qty: result.closing_qty
-      });
-    });
-
-    // Calculate weighted purchase rates for all components
-    const weightedRates = new Map();
-    componentKeys.forEach(componentKey => {
-      const purchaseData = purchaseMap.get(componentKey) || { sum_amount: 0, sum_qty: 0 };
-      const averageData = averageRateMap.get(componentKey) || { average_rate: 0, closing_qty: 0 };
-
-      const avgValue = Number(averageData.average_rate) * Number(averageData.closing_qty);
-      const totalValue = purchaseData.sum_amount + avgValue;
-      const totalQty = purchaseData.sum_qty + Number(averageData.closing_qty);
-
-      const weightedPurchaseRate = totalQty > 0 ? totalValue / totalQty : 0;
-      weightedRates.set(componentKey, Number.isNaN(weightedPurchaseRate) ? 0 : Number(weightedPurchaseRate.toFixed(2)));
-    });
-
-    return weightedRates;
-  } catch (error) {
-    console.error("Error in batch weighted purchase rate calculation:", error);
-    return new Map();
+    );
   }
+  return weightedRates;
 };
 
 exports.monthly_audit = async function (io, socket) {

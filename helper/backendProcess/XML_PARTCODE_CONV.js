@@ -97,7 +97,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
 
       const rate = await require("../../helper/utils").getWeightedPurchaseRate(
         item.component_key,
-        moment(item.insert_date, "YYYY-MM-DD").format("YYYY-MM-DD HH:mm:ss")
+        moment(item.insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
       );
 
       inventoryEntriesIn += `
@@ -157,7 +157,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
 
       const rate = await require("../../helper/utils").getWeightedPurchaseRate(
         item.component_key,
-        moment(inwardResults[0].insert_date, "YYYY-MM-DD").format("YYYY-MM-DD HH:mm:ss")
+        moment(inwardResults[0].insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
       );
 
       inventoryEntriesOut += `

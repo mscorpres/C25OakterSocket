@@ -106,7 +106,7 @@ exports.r8xml = async (date, uid, emit_notifications, expression, fileName, noti
 
       // GET COMPONENET
       let stmt_comp = await invtDB.query(
-        "SELECT rm_location.qty , rm_location.other_qty , components.c_part_no, components.component_key, components.c_name , components.components_type , units.units_name , location_main.loc_name , location_main.company_branch, rm_location.insert_date FROM rm_location LEFT JOIN components ON rm_location.components_id = components.component_key LEFT JOIN units ON components.c_uom = units.units_id LEFT JOIN location_main ON rm_location.loc_out = location_main.location_key  WHERE mfg_ppr_trans_id_2 = :mfg_no",
+        "SELECT rm_location.ID AS rm_id, rm_location.qty , rm_location.other_qty , components.c_part_no, components.component_key, components.c_name , components.components_type , units.units_name , location_main.loc_name , location_main.company_branch, rm_location.insert_date FROM rm_location LEFT JOIN components ON rm_location.components_id = components.component_key LEFT JOIN units ON components.c_uom = units.units_id LEFT JOIN location_main ON rm_location.loc_out = location_main.location_key  WHERE mfg_ppr_trans_id_2 = :mfg_no",
         {
           replacements: {
             mfg_no: stmt[i].mfg_transaction,
@@ -132,7 +132,7 @@ exports.r8xml = async (date, uid, emit_notifications, expression, fileName, noti
         //  }
 
         // AVEREAGE RATE
-        const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt_comp[j].component_key, moment(stmt_comp[j].insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss"));
+        const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt_comp[j].component_key, moment(stmt_comp[j].insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss"), stmt_comp[j].rm_id);
 
         let component_type = "N/A";
         if (stmt_comp[j].components_type == "default") {

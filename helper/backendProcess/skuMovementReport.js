@@ -93,7 +93,8 @@ exports.skuMovementReport = async function skuMovementReport(params) {
       " )";
 
     const queryString = `
-      SELECT 
+      SELECT
+        mfg_production_3.ID AS m3_id,
         products.p_sku AS row_sku,
         products.product_key AS row_product_key,
         products.p_name AS row_p_name,
@@ -199,7 +200,8 @@ exports.skuMovementReport = async function skuMovementReport(params) {
       const txWeightedRate = rowProductKey
         ? await fgWeightedAverageRate(
             rowProductKey,
-            moment(txDate, "DD-MM-YYYY HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
+            moment(txDate, "DD-MM-YYYY HH:mm:ss").format("YYYY-MM-DD HH:mm:ss"),
+            item.m3_id, // us row tak ka WAR (backend q3 jaisa)
           )
         : 0;
 

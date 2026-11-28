@@ -84,7 +84,7 @@ exports.fg_dismantleXML = async (data, uid, emit_notifications, expression, file
       let reversalTxnId = group[0].reversal_txn_id;
 
       for (const item of group) {
-        const last_purchase = await require("../utils").getWeightedPurchaseRate(item.component_key, moment(formattedDate, "YYYY-MM-DD").format("YYYY-MM-DD HH:mm:ss"));
+        const last_purchase = await require("../utils").getWeightedPurchaseRate(item.component_key, moment(formattedDate, "YYYY-MM-DD").endOf("day").format("YYYY-MM-DD HH:mm:ss"));
         const qty = item.qty || 0;
 
         inventoryEntriesIn += `

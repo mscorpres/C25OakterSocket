@@ -106,7 +106,7 @@ exports.rm_jwXML = async (date, uid, emit_notifications, expression, fileName, n
           //     last_purchase = 0;
           // }
           // AVEREAGE RATE
-          const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt2[i].component_key, moment(date, "DD-MM-YYYY").format("YYYY-MM-DD HH:mm:ss"));
+          const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt2[i].component_key, moment(date, "DD-MM-YYYY").endOf("day").format("YYYY-MM-DD HH:mm:ss"));
 
           const inventoryEntry_1 = `
                     <INVENTORYENTRIESIN.LIST>

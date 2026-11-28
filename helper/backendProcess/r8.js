@@ -193,8 +193,8 @@ async function processDataOptimized(productionData, helper) {
       const consQty = Number(component.qty || 0) + Number(component.other_qty || 0);
       const bomQty = batchData.bomQuantities[`${component.component_key}_${bomSubject}`] || 0;
       
-      // Get pre-calculated weighted rate
-      const weightedRate = batchData.weightedRates[`${component.component_key}_${component.insert_date}`] || 0;
+      // Get pre-calculated weighted rate (us consumption row tak — backend getMfgConsumptionComponent jaisa)
+      const weightedRate = batchData.weightedRates[component.rm_id] || 0;
       const totalCost = consQty * weightedRate;
 
       excelData.push([
@@ -299,6 +299,7 @@ async function fetchComponentsBatch(mfgTransactions) {
 
   const results = await invtDB.query(`
     SELECT 
+      rm.ID as rm_id,
       rm.mfg_ppr_trans_id_2 as mfg_transaction,
       rm.mfg_bom_qty, rm.qty, rm.any_remark, rm.other_qty, rm.insert_date,
       c.c_part_no, c.c_new_part_no, c.c_name, c.component_key, c.components_type,
@@ -350,9 +351,10 @@ async function fetchBomQuantitiesBatch(mfgTransactions) {
 }
 
 async function fetchWeightedRatesBatch(mfgTransactions) {
-  // Get all unique component-date combinations first
+  // Har consumption row (ID) ka apna WAR — backend getMfgConsumptionComponent jaisa
   const componentDates = await invtDB.query(`
-    SELECT DISTINCT 
+    SELECT
+      rm.ID as rm_id,
       rm.components_id,
       DATE_FORMAT(rm.insert_date, '%Y-%m-%d %H:%i:%s') as formatted_date
     FROM rm_location rm
@@ -366,20 +368,21 @@ async function fetchWeightedRatesBatch(mfgTransactions) {
   const weightedRateMap = {};
   
   // Process in chunks to avoid overwhelming the system
-  const chunkSize = 50;
+  const chunkSize = 10; // naya WAR poori history padhta hai — DB pe load kam rakho
   for (let i = 0; i < componentDates.length; i += chunkSize) {
     const chunk = componentDates.slice(i, i + chunkSize);
     
     await Promise.all(chunk.map(async (item) => {
       try {
-        const rate = await require("../../helper/utils").getWeightedPurchaseRate(
+        const rate = await require("../../helper/utils").getExactWeightedPurchaseRate(
           item.components_id,
-          item.formatted_date
+          item.formatted_date,
+          item.rm_id
         );
-        weightedRateMap[`${item.components_id}_${item.formatted_date}`] = rate || 0;
+        weightedRateMap[item.rm_id] = rate || 0;
       } catch (error) {
         console.error(`Error calculating weighted rate for ${item.components_id}:`, error);
-        weightedRateMap[`${item.components_id}_${item.formatted_date}`] = 0;
+        weightedRateMap[item.rm_id] = 0;
       }
     }));
   }

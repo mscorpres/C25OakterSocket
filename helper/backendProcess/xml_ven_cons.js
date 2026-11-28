@@ -55,7 +55,7 @@ exports.ven_consXML = async (date, uid, emit_notifications, expression, fileName
       // }
 
       // AVEREAGE RATE
-      const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt[i].jw_ven_rm, moment(date, "DD-MM-YYYY").format("YYYY-MM-DD HH:mm:ss"));
+      const last_purchase = await require("../../helper/utils").getWeightedPurchaseRate(stmt[i].jw_ven_rm, moment(date, "DD-MM-YYYY").endOf("day").format("YYYY-MM-DD HH:mm:ss"));
 
       response_data.push({
         part_no: stmt[i].c_part_no,

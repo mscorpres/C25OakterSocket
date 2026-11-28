@@ -211,7 +211,7 @@ exports.rm_sfgXML = async (data, uid, emit_notifications, expression, fileName, 
         let sfgRate = sfgItem.in_po_rate || last_purchase || 0;
         if (sfgItem.component_key) {
           try {
-            sfgRate = await require("../../helper/utils").getWeightedPurchaseRate(sfgItem.component_key, moment(sfgItem.insert_date).format("YYYY-MM-DD"));
+            sfgRate = await require("../../helper/utils").getWeightedPurchaseRate(sfgItem.component_key, moment(sfgItem.insert_date).format("YYYY-MM-DD HH:mm:ss"), sfgItem.ID);
           } catch (err) {
             console.error(`Error fetching weighted purchase rate for SFG component_key ${sfgItem.component_key}:`, err);
             sfgRate = sfgItem.in_po_rate || last_purchase || 0; // Fallback

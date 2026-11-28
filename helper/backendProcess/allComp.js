@@ -98,7 +98,7 @@ exports.allCompM = async (date, uid, emit_notifications, fileName, notificationI
       const lastOutData = await getBatchLastOutData(componentKeys, invtDB);
 
       // OPTIMIZED: Get all average rates in batch
-      const avgRateData = await getBatchAvgRates(componentKeys, moment(date[1], "DD-MM-YYYY").format("YYYY-MM-DD HH:mm:ss"));
+      const avgRateData = await getBatchAvgRates(componentKeys, moment(date[1], "DD-MM-YYYY").endOf("day").format("YYYY-MM-DD HH:mm:ss"));
 
       // Process components in batches and collect all rows for batch Excel write
       const excelRows = [];
