@@ -120,9 +120,9 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
             <ACTUALQTY>${qty} </ACTUALQTY>
             <BILLEDQTY>${qty} </BILLEDQTY>
             <BATCHALLOCATIONS.LIST>
-              <GODOWNNAME>RM001_Alwar</GODOWNNAME>
+              <GODOWNNAME>GDRM001_C25</GODOWNNAME>
               <BATCHNAME>Primary Batch</BATCHNAME>
-              <DESTINATIONGODOWNNAME>RM001_Alwar</DESTINATIONGODOWNNAME>
+              <DESTINATIONGODOWNNAME>GDRM001_C25</DESTINATIONGODOWNNAME>
               <INDENTNO>&#4; Not Applicable</INDENTNO>
               <ORDERNO>&#4; Not Applicable</ORDERNO>
               <TRACKINGNUMBER>&#4; Not Applicable</TRACKINGNUMBER>
@@ -180,7 +180,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
             <ACTUALQTY>${qty} </ACTUALQTY>
             <BILLEDQTY>${qty} </BILLEDQTY>
             <BATCHALLOCATIONS.LIST>
-              <GODOWNNAME>RM001_Alwar</GODOWNNAME>
+              <GODOWNNAME>GDRM001_C25</GODOWNNAME>
               <BATCHNAME>Primary Batch</BATCHNAME>
               <INDENTNO>&#4; Not Applicable</INDENTNO>
               <ORDERNO>&#4; Not Applicable</ORDERNO>
@@ -219,7 +219,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
     const randCode = helper.randomNumber(99999, 999999);
     // VOUCHERNUMBER ko random na rakhkar insert date ke basis par fixed banate hain.
     // Example: CONV/20260323
-    const voucherNumber = `CONV/${moment(insertDate).format("YYYYMMDD")}`;
+    const voucherNumber = `C25CONV/RM/${moment(insertDate).format("YYYYMMDD")}`;
     let xmlOutput = `
       <ENVELOPE>
         <HEADER>
@@ -257,7 +257,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
                   <VCHSTATUSVOUCHERTYPE>Stock Journal</VCHSTATUSVOUCHERTYPE>
                   <VCHGSTCLASS>&#4; Not Applicable</VCHGSTCLASS>
                   <VCHENTRYMODE>Use for Stock Journal</VCHENTRYMODE>
-                  <DESTINATIONGODOWN>RM001_Alwar</DESTINATIONGODOWN>
+                  <DESTINATIONGODOWN>GDRM001_C25</DESTINATIONGODOWN>
                   <DIFFACTUALQTY>No</DIFFACTUALQTY>
                   <ISMSTFROMSYNC>No</ISMSTFROMSYNC>
                   <ISDELETED>No</ISDELETED>

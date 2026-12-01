@@ -119,9 +119,9 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
             <ACTUALQTY>${qty} ${item.units_name || "Unit"}</ACTUALQTY>
             <BILLEDQTY>${qty} ${item.units_name || "Unit"}</BILLEDQTY>
             <BATCHALLOCATIONS.LIST>
-              <GODOWNNAME>GDWP001_A21</GODOWNNAME>
+              <GODOWNNAME>GDWP001_C25</GODOWNNAME>
               <BATCHNAME>Primary Batch</BATCHNAME>
-              <DESTINATIONGODOWNNAME>GDWP001_A21</DESTINATIONGODOWNNAME>
+              <DESTINATIONGODOWNNAME>GDWP001_C25</DESTINATIONGODOWNNAME>
               <INDENTNO>&#4; Not Applicable</INDENTNO>
               <ORDERNO>&#4; Not Applicable</ORDERNO>
               <TRACKINGNUMBER>&#4; Not Applicable</TRACKINGNUMBER>
@@ -179,7 +179,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
             <ACTUALQTY>${qty} ${item.units_name || "Unit"}</ACTUALQTY>
             <BILLEDQTY>${qty} ${item.units_name || "Unit"}</BILLEDQTY>
             <BATCHALLOCATIONS.LIST>
-              <GODOWNNAME>GDWP001_A21</GODOWNNAME>
+              <GODOWNNAME>GDWP001_C25</GODOWNNAME>
               <BATCHNAME>Primary Batch</BATCHNAME>
               <INDENTNO>&#4; Not Applicable</INDENTNO>
               <ORDERNO>&#4; Not Applicable</ORDERNO>
@@ -216,7 +216,8 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
     }
 
     const randCode = helper.randomNumber(99999, 999999);
-    const voucherNumber = `CONV/${randCode}`;
+
+    const voucherNumber = `C25CONV/SF/${moment(insertDate).format("YYYYMMDD")}`;
     let xmlOutput = `
       <ENVELOPE>
         <HEADER>
@@ -254,7 +255,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
                   <VCHSTATUSVOUCHERTYPE>Stock Journal</VCHSTATUSVOUCHERTYPE>
                   <VCHGSTCLASS>&#4; Not Applicable</VCHGSTCLASS>
                   <VCHENTRYMODE>Use for Stock Journal</VCHENTRYMODE>
-                  <DESTINATIONGODOWN>GDWP001_A21</DESTINATIONGODOWN>
+                  <DESTINATIONGODOWN>GDWP001_C25</DESTINATIONGODOWN>
                   <DIFFACTUALQTY>No</DIFFACTUALQTY>
                   <ISMSTFROMSYNC>No</ISMSTFROMSYNC>
                   <ISDELETED>No</ISDELETED>
