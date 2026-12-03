@@ -249,6 +249,7 @@ exports.skuMovementReport = async function skuMovementReport(params) {
         if (item.fg_out_type === "SL001") mode = "SALES";
         else if (item.fg_out_type === "OT001") mode = "OTHER";
         else if (item.fg_out_type === "REPL") mode = "REPLACEMENT";
+        else if (item.fg_out_type === "DEBT01") mode = "DEBIT";
         else mode = item.fg_out_type || "--";
       } else {
         transaction_type_label = "N/A";
