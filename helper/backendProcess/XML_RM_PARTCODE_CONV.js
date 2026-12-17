@@ -4,6 +4,7 @@ const { invtDB, otherDB } = require("./../../config/db/connection");
 const helper = require("../../helper/helper");
 const { htmlTemplate } = require("./EmailTemplate/fileDownload");
 const fs = require("fs");
+const { newWeightedAverageRate } = require("../../utils/newAvgRate");
 
 exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression, fileName, notificationId, socket, io, branch) => {
   try {
@@ -53,7 +54,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
 
     // Query for CONSUMPTION transactions
     const consumptionResults = await invtDB.query(
-      `SELECT rm_location.qty, location_main.loc_name, components.c_part_no, components.c_new_part_no, 
+      `SELECT rm_location.ID, rm_location.components_id, rm_location.in_po_rate, rm_location.insert_date, rm_location.qty, location_main.loc_name, components.c_part_no, components.c_new_part_no, 
               components.c_name, components.component_key, units.units_name, rm_location.out_transaction_id
        FROM rm_location
        LEFT JOIN components ON components.component_key = rm_location.components_id
@@ -79,6 +80,20 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
       type: "file",
     });
 
+    // Calculate avr_rate for every consumption row first (same logic as /fetch/conversion)
+    const consumptionByTxn = new Map();
+    for (const row of consumptionResults) {
+      row.avr_rate =
+        Number(row.in_po_rate) > 0
+          ? Number(row.in_po_rate)
+          : await newWeightedAverageRate(row.components_id, row.insert_date, row.ID);
+
+      if (!consumptionByTxn.has(row.out_transaction_id)) {
+        consumptionByTxn.set(row.out_transaction_id, []);
+      }
+      consumptionByTxn.get(row.out_transaction_id).push(row);
+    }
+
     let inventoryEntriesIn = "";
     let inventoryEntriesOut = "";
     const userName = "Hariom kumar";
@@ -96,10 +111,12 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
         continue;
       }
 
-      const rate = await require("../../helper/utils").getWeightedPurchaseRate(
-        item.component_key,
-        moment(item.insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
+      const relatedConsumption = consumptionByTxn.get(item.in_transaction_id) || [];
+      const consumedValue = relatedConsumption.reduce(
+        (s, c) => s + (Number(c.qty) || 0) * (Number(c.avr_rate) || 0),
+        0
       );
+      const rate = qty > 0 ? consumedValue / qty : 0;
 
       inventoryEntriesIn += `
           <INVENTORYENTRIESIN.LIST>
@@ -146,7 +163,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
 
     // Process CONSUMPTION entries
     for (const item of consumptionResults) {
-      const qty = item.qty || 0;
+      const qty = Number(item.qty) || 0;
       if (qty <= 0) {
         console.warn(`Skipping CONSUMPTION item with zero or negative quantity: ${item.c_part_no}, qty: ${qty}`);
         continue;
@@ -156,10 +173,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
         continue;
       }
 
-      const rate = await require("../../helper/utils").getWeightedPurchaseRate(
-        item.component_key,
-        moment(inwardResults[0].insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
-      );
+      const rate = Number(item.avr_rate) || 0;
 
       inventoryEntriesOut += `
           <INVENTORYENTRIESOUT.LIST>
@@ -246,7 +260,7 @@ exports.part_rm_conversionXML = async (data, uid, emit_notifications, expression
                   <NARRATION>Part Code Conversion for date ${moment(insertDate).format("DD-MM-YYYY")}</NARRATION>
                   <ENTEREDBY>${userName}</ENTEREDBY>
                   <OBJECTUPDATEACTION>Create</OBJECTUPDATEACTION>
-                  <GSTREGISTRATION>&#4; Not Applicable</GSTREGISTRATION>
+                  <GSTREGISTRATION>&#4; 09AAHCR1005Q1Z4</GSTREGISTRATION>
                   <VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME>
                   <VOUCHERNUMBER>${voucherNumber}</VOUCHERNUMBER>
                   <NUMBERINGSTYLE>Automatic (Manual Override)</NUMBERINGSTYLE>

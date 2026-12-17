@@ -4,6 +4,8 @@ const { invtDB, otherDB } = require("./../../config/db/connection");
 const helper = require("../../helper/helper");
 const { htmlTemplate } = require("./EmailTemplate/fileDownload");
 const fs = require("fs");
+const { newWeightedAverageRate } = require("../../utils/newAvgRate");
+
 
 exports.part_conversionXML = async (data, uid, emit_notifications, expression, fileName, notificationId, socket, io, branch) => {
   try {
@@ -15,7 +17,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
 
     // Query for INWARD transactions
     const inwardResults = await invtDB.query(
-      `SELECT admin_login.user_name, location_main.loc_name, rm_location.in_transaction_id, rm_location.qty, 
+      `SELECT rm_location.ID AS Id, admin_login.user_name, location_main.loc_name, rm_location.in_transaction_id, rm_location.qty, 
               components.c_part_no, components.c_new_part_no, components.c_name, components.component_key,
               units.units_name, rm_location.insert_date
        FROM rm_location
@@ -24,7 +26,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
        LEFT JOIN admin_login ON admin_login.CustID = rm_location.insert_by
        LEFT JOIN location_main ON location_main.location_key = rm_location.loc_in
        WHERE rm_location.company_branch = :branch
-       AND rm_location.in_module = 'PART-CONV'
+       AND rm_location.in_module = 'PART-CONV' AND rm_location.inward_type = 'SF_PART'
        AND rm_location.trans_type = 'INWARD'
        AND DATE_FORMAT(rm_location.insert_date, '%Y-%m-%d') = :date
        ORDER BY rm_location.ID DESC`,
@@ -52,13 +54,13 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
 
     // Query for CONSUMPTION transactions
     const consumptionResults = await invtDB.query(
-      `SELECT rm_location.qty, location_main.loc_name, components.c_part_no, components.c_new_part_no, 
+      `SELECT rm_location.ID, rm_location.components_id, rm_location.qty, location_main.loc_name, components.c_part_no, components.c_new_part_no, 
               components.c_name, components.component_key, units.units_name, rm_location.out_transaction_id
        FROM rm_location
        LEFT JOIN components ON components.component_key = rm_location.components_id
        LEFT JOIN units ON units.units_id = components.c_uom
        LEFT JOIN location_main ON location_main.location_key = rm_location.loc_out
-       WHERE rm_location.in_module = 'PART-CONV'
+       WHERE rm_location.in_module = 'PART-CONV' AND rm_location.inward_type = 'SF_PART'
        AND rm_location.trans_type = 'CONSUMPTION'
        AND rm_location.out_transaction_id IN (:transactions)
        ORDER BY rm_location.ID DESC`,
@@ -67,6 +69,20 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
         type: invtDB.QueryTypes.SELECT,
       }
     );
+
+     // Calculate avr_rate for every consumption row first (same logic as /fetch/conversion)
+    const consumptionByTxn = new Map();
+    for (const row of consumptionResults) {
+      row.avr_rate =
+        Number(row.in_po_rate) > 0
+          ? Number(row.in_po_rate)
+          : await newWeightedAverageRate(row.components_id, row.insert_date, row.ID);
+
+      if (!consumptionByTxn.has(row.out_transaction_id)) {
+        consumptionByTxn.set(row.out_transaction_id, []);
+      }
+      consumptionByTxn.get(row.out_transaction_id).push(row);
+    }
 
     io.to(uid).emit("download_start_detail", {
       title: "XML Part Code Conversion",
@@ -95,10 +111,14 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
         continue;
       }
 
-      const rate = await require("../../helper/utils").getWeightedPurchaseRate(
-        item.component_key,
-        moment(item.insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
+       const relatedConsumption = consumptionByTxn.get(item.in_transaction_id) || [];
+      const consumedValue = relatedConsumption.reduce(
+        (s, c) => s + (Number(c.qty) || 0) * (Number(c.avr_rate) || 0),
+        0
       );
+      const rate = qty > 0 ? consumedValue / qty : 0;
+
+      
 
       inventoryEntriesIn += `
           <INVENTORYENTRIESIN.LIST>
@@ -155,10 +175,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
         continue;
       }
 
-      const rate = await require("../../helper/utils").getWeightedPurchaseRate(
-        item.component_key,
-        moment(inwardResults[0].insert_date, "YYYY-MM-DD HH:mm:ss").format("YYYY-MM-DD HH:mm:ss")
-      );
+      const rate = Number(item.avr_rate) || 0;
 
       inventoryEntriesOut += `
           <INVENTORYENTRIESOUT.LIST>
@@ -243,7 +260,7 @@ exports.part_conversionXML = async (data, uid, emit_notifications, expression, f
                   <NARRATION>Part Code Conversion for date ${moment(insertDate).format("DD-MM-YYYY")}</NARRATION>
                   <ENTEREDBY>${userName}</ENTEREDBY>
                   <OBJECTUPDATEACTION>Create</OBJECTUPDATEACTION>
-                  <GSTREGISTRATION>&#4; Not Applicable</GSTREGISTRATION>
+                  <GSTREGISTRATION>&#4; 09AAHCR1005Q1Z4</GSTREGISTRATION>
                   <VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME>
                   <VOUCHERNUMBER>${voucherNumber}</VOUCHERNUMBER>
                   <NUMBERINGSTYLE>Automatic (Manual Override)</NUMBERINGSTYLE>
