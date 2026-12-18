@@ -6,13 +6,17 @@ const helper = require("../../../helper/helper");
 const XLSX = require("xlsx");
 
 
-exports.jw_analysis = function (io, socket) {
-    try {
-        socket.on("jw_analysis", async (data) => {
-            let check = await verifyToken(`${socket.handshake.auth.token}`);
+const makeKey = (a, b) =>
+    `${String(a ?? "").trim().toUpperCase()}::${String(b ?? "").trim().toUpperCase()}`;
 
-            let stmt = await otherDB.query(
-                "INSERT INTO user_files_req ( request_txt_label,  req_code, user_id , req_date, msg_type , status , other_data, insert_date ) VALUES ('JW Analysis', 'JW_ANALYSIS', :uid, :vendor ,'file','pending', :other, :insert_date ) ",
+exports.jw_analysis = function (io, socket) {
+    socket.on("jw_analysis", async (data) => {
+        let reqId = null;
+        try {
+            const check = await verifyToken(`${socket.handshake.auth.token}`);
+
+            const stmt = await otherDB.query(
+                "INSERT INTO user_files_req (request_txt_label, req_code, user_id, req_date, msg_type, status, other_data, insert_date) VALUES ('JW Analysis', 'JW_ANALYSIS', :uid, :vendor, 'file', 'pending', :other, :insert_date)",
                 {
                     replacements: {
                         uid: check.crn_id,
@@ -23,6 +27,7 @@ exports.jw_analysis = function (io, socket) {
                     type: otherDB.QueryTypes.INSERT,
                 }
             );
+            reqId = stmt[0];
 
             io.to(check.crn_id).emit("download_start_detail", {
                 title: "JW Analysis",
@@ -34,157 +39,209 @@ exports.jw_analysis = function (io, socket) {
                 type: "file",
             });
 
+            // 1. Fetch all active JW POs + order qty
             const jw_header_data = await invtDB.query(
-                "SELECT jw_jw_transaction , product_key as skucode FROM `jw_purchase_req` LEFT JOIN `products` ON `jw_purchase_req`.`jw_po_sku` = `products`.`product_key` WHERE `jw_po_vendor_reg_id` = :venid AND `jw_purchase_req`.`jw_po_status` = 'A' ORDER BY `jw_purchase_req`.`jw_po_full_date` DESC",
+                `SELECT 
+                    jpr.jw_jw_transaction, 
+                    p.product_key AS skucode,
+                    jpr.jw_po_order_qty
+                 FROM jw_purchase_req jpr
+                 INNER JOIN products p ON jpr.jw_po_sku = p.product_key
+                 WHERE jpr.jw_po_vendor_reg_id = :venid 
+                   AND jpr.jw_po_status = 'A'
+                 ORDER BY jpr.jw_po_full_date DESC`,
                 {
                     replacements: { venid: data.vendor },
                     type: invtDB.QueryTypes.SELECT,
                 }
             );
 
-            if (jw_header_data.length <= 0) {
-                const stmt_close_stmt = await otherDB.query("UPDATE user_files_req SET status = 'complete' WHERE id = :id", {
-                    replacements: {
-                        id: stmt[0]
-                    },
-                    type: otherDB.QueryTypes.UPDATE
-                })
+            if (jw_header_data.length === 0) {
+                await otherDB.query("UPDATE user_files_req SET status = 'complete' WHERE ID = :id", {
+                    replacements: { id: reqId },
+                    type: otherDB.QueryTypes.UPDATE,
+                });
+                emit_notifications(io, socket, data.notificationId);
+                return;
             }
 
+            const jwIds = [...new Set(jw_header_data.map((row) => row.jw_jw_transaction))];
 
-            const wb = XLSX.utils.book_new();
-
-            for (let i = 0; i < jw_header_data.length; i++) {
-
-                const sheet_data = [];
-
-                let stmt_jwpo_req = await invtDB.query(
-                    "SELECT * FROM `jw_purchase_req` LEFT JOIN `jw_bom_recipe` ON `jw_purchase_req`.`jw_po_sku` = `jw_bom_recipe`.`jw_bom_sku` LEFT JOIN `bom_recipe` ON `jw_purchase_req`.`jw_po_recipe` = `bom_recipe`.`subject_id` LEFT JOIN `products` ON `jw_bom_recipe`.`jw_bom_sku` = `products`.`product_key` LEFT JOIN `units` ON `products`.`p_uom` = `units`.`units_id` LEFT JOIN `admin_login` ON `jw_purchase_req`.`jw_po_insert_by` = `admin_login`.`CustID` LEFT JOIN `ven_basic_detail` ON `jw_purchase_req`.`jw_po_vendor_reg_id` = `ven_basic_detail`.`ven_register_id` WHERE `jw_bom_recipe`.`jw_bom_sku` = :skucode AND `jw_purchase_req`.`jw_jw_transaction` = :jw_id LIMIT 1",
+            // 2, 3, 4. Bulk fetch components, issue/consumption/SFG totals, and RM RTN (same conditions as /fetchTableAnly)
+            const [allComponents, issueConsRows, returnRows] = await Promise.all([
+                invtDB.query(
+                    `SELECT 
+                        jbr.jw_bom_po_trans,
+                        jbr.jw_bom_sku,
+                        jbr.jw_bom_qty,
+                        jbr.jw_bom_rate,
+                        c.component_key,
+                        c.c_part_no,
+                        c.c_name,
+                        u.units_name
+                     FROM jw_bom_recipe jbr
+                     LEFT JOIN components c ON jbr.jw_bom_part = c.component_key
+                     LEFT JOIN units u ON c.c_uom = u.units_id
+                     WHERE jbr.jw_bom_po_trans IN (:jwIds)
+                     ORDER BY jbr.jw_bom_po_trans, c.c_part_no ASC`,
                     {
-                        replacements: { skucode: jw_header_data[i].skucode, jw_id: jw_header_data[i].jw_jw_transaction },
+                        replacements: { jwIds },
                         type: invtDB.QueryTypes.SELECT,
                     }
-                );
-
-                if (stmt_jwpo_req.length > 0) {
-                    let jw_status;
-                    let header = [];
-                    if (stmt_jwpo_req[0].jw_po_issue_qty == "0" && stmt_jwpo_req[0].jw_po_status == "A") {
-                        jw_status = "Created";
-                    } else if (stmt_jwpo_req[0].jw_po_issue_qty !== "0" && stmt_jwpo_req[0].jw_po_status == "A") {
-                        jw_status = "Processing...";
-                    } else {
-                        jw_status = "Closed";
-                    }
-
-                    let req_date = moment(stmt_jwpo_req[0].jw_po_full_date, "YYYY-MM-DD HH:mm:ss").format("DD-MM-YYYY HH:mm:ss")
-                    let ordered_qty = stmt_jwpo_req[0].jw_po_order_qty + " " + stmt_jwpo_req[0].units_name;
-
-                    let stmt_jwpo_req2 = await invtDB.query("SELECT * FROM `jw_purchase_req` WHERE `jw_po_sku` = :skucode AND `jw_jw_transaction` = :jw_id", {
-                        replacements: { skucode: jw_header_data[i].skucode, jw_id: jw_header_data[i].jw_jw_transaction },
+                ),
+                invtDB.query(
+                    `SELECT 
+                        jw_transaction_id,
+                        components_id,
+                        COALESCE(SUM(CASE WHEN trans_type = 'JOBWORK' THEN qty + other_qty ELSE 0 END), 0) AS total_issued_rm,
+                        COALESCE(SUM(CASE WHEN trans_type = 'SFG-CONSUMPTION' AND trans_mode = 'default' THEN qty + other_qty ELSE 0 END), 0) AS total_sfg_consump,
+                        COALESCE(SUM(CASE WHEN trans_type = 'CONSUMPTION' AND trans_mode = 'default' THEN qty + other_qty ELSE 0 END), 0) AS total_consumption
+                     FROM rm_location
+                     WHERE jw_transaction_id IN (:jwIds)
+                       AND trans_type IN ('JOBWORK', 'SFG-CONSUMPTION', 'CONSUMPTION')
+                     GROUP BY jw_transaction_id, components_id`,
+                    {
+                        replacements: { jwIds },
                         type: invtDB.QueryTypes.SELECT,
-                    });
-
-                    if (stmt_jwpo_req2.length > 0) {
-                        let jw_order_qty = stmt_jwpo_req2[0].jw_po_order_qty;
-                        let jw_tran_id = stmt_jwpo_req2[0].jw_jw_transaction;
-                        let jw_issue_qty = stmt_jwpo_req2[0].jw_po_issue_qty;
-
-                        let stmt_comp = await invtDB.query("SELECT * FROM `jw_bom_recipe` LEFT JOIN `components` ON `jw_bom_recipe`.`jw_bom_part` = `components`.`component_key` LEFT JOIN `units` ON `components`.`c_uom` = `units`.`units_id` WHERE `jw_bom_recipe`.`jw_bom_sku` = :skucode AND `jw_bom_recipe`.`jw_bom_po_trans` = :jw_id ORDER BY `components`.`c_part_no` ASC", {
-                            replacements: { skucode: jw_header_data[i].skucode, jw_id: jw_header_data[i].jw_jw_transaction },
-                            type: invtDB.QueryTypes.SELECT,
-                        });
-
-                        if (stmt_comp.length > 0) {
-                            sheet_data.push([`SR. NO.`, `Part Code`, `Name`, `UOM`, `BOM Qty`, `BOM RATE`, `REQ QTY`, `Issue Qty`, `Short/Access`, `Consumption`, `RM RTN`, `Pending With JW`, `Outward Value`, `Consumption Value`, `RM RTN Value`]);
-                            let final = [];
-                            for (let j = 0; j < stmt_comp.length; j++) {
-                                let stmt_total_iss = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_issued_rm` FROM `rm_location` WHERE `jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND trans_type = 'JOBWORK'", {
-                                    replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                    type: invtDB.QueryTypes.SELECT,
-                                });
-                                let total_issue_qty;
-                                if (stmt_total_iss.length > 0) {
-                                    total_issue_qty = stmt_total_iss[0].total_issued_rm;
-                                } else {
-                                    total_issue_qty = 0;
-                                }
-
-                                let stmt_total_ret = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_returned_rm` FROM `rm_location` WHERE `trans_type` = 'INWARD' AND `in_jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND trans_mode = 'return'", {
-                                    replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                    type: invtDB.QueryTypes.SELECT,
-                                });
-                                let total_rm_return_qty = 0;
-                                if (stmt_total_ret.length > 0) {
-                                    total_rm_return_qty = stmt_total_ret[0].total_returned_rm;
-                                }
-
-                                let stmt_total_out = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_outward`, `in_po_rate` FROM `rm_location` WHERE `jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND `trans_type` = 'JOBWORK'", {
-                                    replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                    type: invtDB.QueryTypes.SELECT,
-                                });
-                                let total_outward_value = 0;
-                                if (stmt_total_out.length > 0) {
-                                    total_outward_value = stmt_total_out[0].total_outward;
-                                }
-
-                                let stmt_total_in = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_inward`, `in_po_rate` FROM `rm_location` WHERE `in_jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND `trans_type` = 'INWARD' AND `bom_subject_id` = '--' AND `in_vendor_branch` = '--' AND `in_vendor_addr` = '--'", {
-                                    replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                    type: invtDB.QueryTypes.SELECT,
-                                });
-                                let total_inward_value = 0;
-                                if (stmt_total_in.length > 0) {
-                                    total_inward_value = stmt_total_in[0].total_inward;
-                                }
-
-                                let stmt_total_consump = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_consumption` FROM `rm_location` WHERE `jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND `trans_type` = 'SFG-CONSUMPTION' ", {
-                                    replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                    type: invtDB.QueryTypes.SELECT,
-                                })
-                                let total_consumption_value;
-                                if (stmt_total_consump.length > 0) {
-                                    total_consumption_value = stmt_total_consump[0].total_consumption;
-                                } else {
-                                    total_consumption_value = 0;
-                                }
-
-                                // let stmt_total_rt_in = await invtDB.query("SELECT COALESCE(SUM(`qty`+`other_qty`),0 ) AS `total_inward`, `in_po_rate` FROM `rm_location` WHERE `in_jw_transaction_id` = :transaction_id AND `components_id` = :component_id AND `trans_type` = 'INWARD' AND `bom_subject_id` != '--' AND `in_vendor_branch` != '--' AND `in_vendor_addr` != '--'", {
-                                //     replacements: { component_id: stmt_comp[j].component_key, transaction_id: jw_header_data[i].jw_jw_transaction },
-                                //     type: invtDB.QueryTypes.SELECT,
-                                // });
-
-                                // let total_rt_inward_value = 0;
-                                // if (stmt_total_rt_in.length > 0) {
-                                //     total_rt_inward_value = stmt_total_rt_in[0].total_inward;
-                                // }
-                                let consump_qty = helper.number((total_consumption_value) > (total_issue_qty - total_rm_return_qty) ? (total_issue_qty - total_rm_return_qty) : (total_consumption_value));
-
-                                let p_with_jw = helper.number(total_issue_qty - consump_qty - total_rm_return_qty).toFixed(4);
-                                let pending_qty = helper.number(jw_order_qty * stmt_comp[j].jw_bom_qty - total_issue_qty).toFixed(4);
-
-                                sheet_data.push([j + 1, stmt_comp[j].c_part_no, stmt_comp[j].c_name, stmt_comp[j].units_name, helper.number(stmt_comp[j].jw_bom_qty).toFixed(4), stmt_comp[j].jw_bom_rate, helper.number(jw_order_qty * stmt_comp[j].jw_bom_qty).toFixed(4), total_issue_qty, pending_qty, consump_qty, total_rm_return_qty, p_with_jw, helper.number(total_issue_qty * stmt_comp[j].jw_bom_rate), helper.number(consump_qty * stmt_comp[j].jw_bom_rate), helper.number(total_rm_return_qty * stmt_comp[j].jw_bom_rate)]);
-                            }
-
-
-                            const ws = XLSX.utils.aoa_to_sheet(sheet_data);
-
-                            let sheet_name = jw_header_data[i].jw_jw_transaction.replaceAll("-", "_").replaceAll("/", "_");
-
-                            XLSX.utils.book_append_sheet(wb, ws, sheet_name);
-
-                        }
                     }
+                ),
+                // Exact same RM RTN query logic as /fetchTableAnly
+                invtDB.query(
+                    `SELECT 
+                        in_jw_transaction_id AS jw_transaction_id,
+                        components_id,
+                        COALESCE(SUM(qty + other_qty), 0) AS total_returned_rm
+                     FROM rm_location
+                     WHERE trans_type = 'TRANSFER'
+                       AND in_jw_transaction_id IN (:jwIds)
+                       AND trans_mode = 'return'
+                     GROUP BY in_jw_transaction_id, components_id`,
+                    {
+                        replacements: { jwIds },
+                        type: invtDB.QueryTypes.SELECT,
+                    }
+                ),
+            ]);
+
+            // Build normalized O(1) lookup maps
+            const compMap = new Map();
+            for (const comp of allComponents) {
+                const key = makeKey(comp.jw_bom_po_trans, comp.jw_bom_sku);
+                if (!compMap.has(key)) compMap.set(key, []);
+                compMap.get(key).push(comp);
+            }
+
+            const issueConsMap = new Map();
+            for (const row of issueConsRows) {
+                const key = makeKey(row.jw_transaction_id, row.components_id);
+                const prev = issueConsMap.get(key) || { issued: 0, sfgConsump: 0, consumption: 0 };
+                issueConsMap.set(key, {
+                    issued: prev.issued + (Number(row.total_issued_rm) || 0),
+                    sfgConsump: prev.sfgConsump + (Number(row.total_sfg_consump) || 0),
+                    consumption: prev.consumption + (Number(row.total_consumption) || 0),
+                });
+            }
+
+            const returnMap = new Map();
+            for (const row of returnRows) {
+                const key = makeKey(row.jw_transaction_id, row.components_id);
+                returnMap.set(key, (returnMap.get(key) || 0) + (Number(row.total_returned_rm) || 0));
+            }
+
+            // Assemble workbook in memory
+            const wb = XLSX.utils.book_new();
+            const usedSheetNames = new Set();
+            const HEADER_ROW = [
+                "SR. NO.", "Part Code", "Name", "UOM", "BOM Qty", "BOM RATE",
+                "REQ QTY", "Issue Qty", "Short/Access", "SFG Consumption",
+                "Consumption", "RM RTN", "Pending With JW",
+                "Outward Value", "Consumption Value", "RM RTN Value",
+            ];
+
+            for (const jw of jw_header_data) {
+                const comps = compMap.get(makeKey(jw.jw_jw_transaction, jw.skucode));
+                if (!comps || comps.length === 0) continue;
+
+                const jw_order_qty = Number(jw.jw_po_order_qty) || 0;
+                const sheet_data = [HEADER_ROW];
+
+                for (let j = 0; j < comps.length; j++) {
+                    const comp = comps[j];
+                    const lookupKey = makeKey(jw.jw_jw_transaction, comp.component_key);
+                    const stats = issueConsMap.get(lookupKey) || { issued: 0, sfgConsump: 0, consumption: 0 };
+
+                    const total_issued_rm = stats.issued;
+                    const total_sfg_consump = stats.sfgConsump;
+                    const total_consumption = stats.consumption;
+                    const rm_return_qty = returnMap.get(lookupKey) || 0;
+
+                    const bom_qty = Number(comp.jw_bom_qty) || 0;
+                    const bom_rate = Number(comp.jw_bom_rate) || 0;
+
+                    // Exact same formulas as /fetchTableAnly
+                    const consump_qty = helper.number(
+                        total_consumption > total_issued_rm - rm_return_qty
+                            ? total_issued_rm - rm_return_qty
+                            : total_consumption
+                    );
+
+                    const p_with_jw = helper
+                        .number(total_issued_rm - (total_sfg_consump + rm_return_qty + consump_qty))
+                        .toFixed(4);
+
+                    const req_qty = helper.number(jw_order_qty * bom_qty).toFixed(4);
+                    const pending_qty = helper.number(jw_order_qty * bom_qty - total_issued_rm).toFixed(4);
+
+                    sheet_data.push([
+                        j + 1,
+                        comp.c_part_no,
+                        comp.c_name,
+                        comp.units_name,
+                        helper.number(bom_qty).toFixed(4),
+                        comp.jw_bom_rate,
+                        req_qty,
+                        total_issued_rm,
+                        pending_qty,
+                        total_sfg_consump,
+                        consump_qty,
+                        rm_return_qty,
+                        p_with_jw,
+                        helper.number(total_issued_rm * bom_rate),
+                        helper.number(consump_qty * bom_rate),
+                        helper.number(rm_return_qty * bom_rate),
+                    ]);
                 }
 
-            } //LIST JW PO
+                const ws = XLSX.utils.aoa_to_sheet(sheet_data);
+
+                let baseName = jw.jw_jw_transaction.replace(/[-/\\?*\[\]:]/g, "_").slice(0, 31);
+                let sheet_name = baseName;
+                let suffix = 1;
+                while (usedSheetNames.has(sheet_name)) {
+                    const tag = `_${suffix++}`;
+                    sheet_name = baseName.slice(0, 31 - tag.length) + tag;
+                }
+                usedSheetNames.add(sheet_name);
+
+                XLSX.utils.book_append_sheet(wb, ws, sheet_name);
+            }
+
+            if (wb.SheetNames.length === 0) {
+                await otherDB.query("UPDATE user_files_req SET status = 'complete' WHERE ID = :id", {
+                    replacements: { id: reqId },
+                    type: otherDB.QueryTypes.UPDATE,
+                });
+                emit_notifications(io, socket, data.notificationId);
+                return;
+            }
+
             const filename = "JW_ANALYSIS" + helper.randomNumber(1000, 9999) + ".xlsx";
             const filePath = "./files/excel/" + filename;
             XLSX.writeFile(wb, filePath);
 
-            let stmt_update = await otherDB.query("UPDATE user_files_req SET status = 'complete', other_data = :other WHERE ID = :req_id ", {
+            await otherDB.query("UPDATE user_files_req SET status = 'complete', other_data = :other WHERE ID = :req_id", {
                 replacements: {
-                    uid: check.crn_id,
-                    req_id: stmt[0],
+                    req_id: reqId,
                     other: JSON.stringify({
                         fileName: filename,
                         fileUrl: filePath,
@@ -195,10 +252,17 @@ exports.jw_analysis = function (io, socket) {
             });
 
             emit_notifications(io, socket, data.notificationId);
-
-        })
-    }
-    catch (err) {
-        error_log({ stack: err.stack });
-    }
-}
+        } catch (err) {
+            error_log({ stack: err.stack });
+            if (reqId) {
+                await otherDB.query("UPDATE user_files_req SET status = 'error' WHERE ID = :req_id", {
+                    replacements: { req_id: reqId },
+                    type: otherDB.QueryTypes.UPDATE,
+                }).catch(() => {});
+            }
+            if (emit_error_msg) {
+                emit_error_msg(io, socket, data?.notificationId, "Failed to generate JW Analysis");
+            }
+        }
+    });
+};
